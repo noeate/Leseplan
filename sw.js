@@ -1,7 +1,7 @@
 /* Hält die App offline verfügbar. Lesestellen und Notizen liegen nur im
    Speicher des Geräts und werden hier nicht angefasst. */
 var PREFIX = "bibel-";
-var CACHE = PREFIX + "2026-12-27k";
+var CACHE = PREFIX + "2026-12-27l";
 /* der Bibeltext ändert sich nicht und liegt deshalb in einem eigenen Speicher */
 var TEXT = "bibeltext-lut1912-1";
 var TEXT_URL = "./luther1912.json";

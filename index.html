@@ -353,7 +353,7 @@ var GROUPS={at:TRACKS.filter(function(t){return t.g==="at";}),nt:TRACKS.filter(f
 function fresh(){
   var d={app:"bibel",v:3,set:{cnt:{},start:{at:1,nt:3},bible:"csv",t:0},pos:{},day:null,study:{next:{b:bi("3. Mose"),c:12},nt:0,items:[],del:{}}};
   TRACKS.forEach(function(t){ d.set.cnt[t.id]=t.cnt; d.pos[t.id]={next:0,m:{},r:0}; });
-  d.m28=1; d.m01=1;
+  d.m28=1; d.m01=1; d.m01b=1;
   return d;
 }
 var db=fresh(), works=true;
@@ -370,6 +370,11 @@ function normalize(p){
     var w=p.pos.w;
     if(w.next===13 && !Object.keys(w.m).length){ w.next=0; w.r=Date.now(); }
     p.m28=1; p.m01=1;
+  }
+  /* frischer Start am 1.1.: Haken bei Sprüche und Prediger aus Testläufen entfernen */
+  if(!p.m01b){
+    if(today()<PLAN_START) p.pos.w={next:0,m:{},r:Date.now()};
+    p.m01b=1;
   }
   return p;
 }
