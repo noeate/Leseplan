@@ -1,96 +1,32 @@
-const CACHE = "bibelplan-v13-flaechen";
-const CORE = [
-  "./",
-  "./index.html",
-  "./manifest.json",
-  "./icon-192.png",
-  "./icon-512.png"
-];
+/* Hält die App offline verfügbar. Lesestellen und Notizen liegen nur im
+   Speicher des Geräts und werden hier nicht angefasst. */
+var PREFIX = "bibel-";
+var CACHE = PREFIX + "2026-12-27b";
+var ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png", "./favicon.png"];
 
-async function cacheCore() {
-  const cache = await caches.open(CACHE);
-  await cache.addAll(CORE);
-}
+function fillCache(){ return caches.open(CACHE).then(function(c){ return c.addAll(ASSETS.map(function(u){ return new Request(u, {cache: "no-cache"}); })); }); }
 
-self.addEventListener("install", event => {
-  self.skipWaiting();
-  event.waitUntil(cacheCore());
+self.addEventListener("install", function(e){
+  e.waitUntil(fillCache().then(function(){ return self.skipWaiting(); }));
 });
-
-self.addEventListener("activate", event => {
-  event.waitUntil((async () => {
-    const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key !== CACHE).map(key => caches.delete(key)));
-    await self.clients.claim();
-
-    const clients = await self.clients.matchAll({type:"window", includeUncontrolled:true});
-    clients.forEach(client => client.postMessage({type:"OFFLINE_READY"}));
-  })());
+self.addEventListener("activate", function(e){
+  /* nur eigene alte Stände löschen: das Tagebuch liegt auf derselben Domain */
+  e.waitUntil(caches.keys().then(function(keys){
+    return Promise.all(keys.map(function(k){ if(k.indexOf(PREFIX) === 0 && k !== CACHE) return caches.delete(k); }));
+  }).then(function(){ return self.clients.claim(); }));
 });
-
-self.addEventListener("message", event => {
-  if(event.data?.type === "VERIFY_OFFLINE_CACHE") {
-    event.waitUntil((async () => {
-      try {
-        const cache = await caches.open(CACHE);
-        const results = await Promise.all(CORE.map(url => cache.match(url)));
-        if(results.every(Boolean) && event.source) {
-          event.source.postMessage({type:"OFFLINE_READY"});
-        }
-      } catch (_) {}
-    })());
-  }
-});
-
-self.addEventListener("fetch", event => {
-  const req = event.request;
-  if(req.method !== "GET") return;
-
-  const url = new URL(req.url);
-  if(url.origin !== self.location.origin) return;
-
-  // Navigation: serve cached app instantly, refresh it in the background when online.
-  if(req.mode === "navigate") {
-    event.respondWith((async () => {
-      const cache = await caches.open(CACHE);
-      const cached = await cache.match("./index.html") || await cache.match("./");
-
-      const networkPromise = fetch(req).then(async response => {
-        if(response && response.ok) {
-          await cache.put("./index.html", response.clone());
-          await cache.put("./", response.clone());
-        }
-        return response;
-      }).catch(() => null);
-
-      if(cached) {
-        event.waitUntil(networkPromise);
-        return cached;
-      }
-
-      const network = await networkPromise;
-      if(network) return network;
-
-      return new Response(
-        "<h1>Bibelplan offline nicht verfügbar</h1><p>Bitte die App einmal mit Internet öffnen.</p>",
-        {headers:{"Content-Type":"text/html; charset=utf-8"}}
-      );
-    })());
+self.addEventListener("fetch", function(e){
+  var req = e.request;
+  if(req.method !== "GET" || new URL(req.url).origin !== self.location.origin) return;
+  if(req.mode === "navigate"){
+    /* neue Fassung sofort zeigen, ohne Netz oder bei langsamem Netz die gespeicherte */
+    var net = fetch(req).then(function(res){ if(!res.ok) throw new Error("status"); return res; });
+    e.waitUntil(net.then(fillCache).catch(function(){}));
+    e.respondWith(caches.open(CACHE).then(function(c){ return c.match("./index.html"); }).then(function(hit){
+      if(!hit) return net;
+      return Promise.race([net, new Promise(function(ok){ setTimeout(function(){ ok(hit); }, 2500); })]).catch(function(){ return hit; });
+    }));
     return;
   }
-
-  // App assets: cache first, network fallback.
-  event.respondWith((async () => {
-    const cache = await caches.open(CACHE);
-    const cached = await cache.match(req);
-    if(cached) return cached;
-
-    try {
-      const response = await fetch(req);
-      if(response && response.ok) await cache.put(req, response.clone());
-      return response;
-    } catch (_) {
-      return new Response("", {status:504, statusText:"Offline"});
-    }
-  })());
+  e.respondWith(caches.open(CACHE).then(function(c){ return c.match(req); }).then(function(hit){ return hit || fetch(req); }));
 });
