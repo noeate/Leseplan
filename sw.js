@@ -1,7 +1,7 @@
 /* Hält die App offline verfügbar. Lesestellen und Notizen liegen nur im
    Speicher des Geräts und werden hier nicht angefasst. */
 var PREFIX = "bibel-";
-var CACHE = PREFIX + "2026-12-27b";
+var CACHE = PREFIX + "2026-12-27c";
 var ASSETS = ["./", "./index.html", "./manifest.webmanifest", "./icon-192.png", "./icon-512.png", "./apple-touch-icon.png", "./favicon.png"];
 
 function fillCache(){ return caches.open(CACHE).then(function(c){ return c.addAll(ASSETS.map(function(u){ return new Request(u, {cache: "no-cache"}); })); }); }

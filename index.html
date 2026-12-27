@@ -145,6 +145,9 @@ details.more summary::-webkit-details-marker{display:none}
 .row2 input{width:5.5rem}
 .row2 span{flex:1}
 .row2 small{display:block;color:var(--bone-dim);font-size:.85rem}
+.sync input{display:block;width:100%;height:46px;border:1px solid var(--line);border-radius:8px;background:var(--night-2);color:var(--bone);padding:0 .9rem;margin-bottom:.6rem}
+.sync input::placeholder{color:var(--bone-dim)}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 </style>
 </head>
 <body>
@@ -186,6 +189,11 @@ details.more summary::-webkit-details-marker{display:none}
 <main class="wrap" id="v-set" hidden>
   <div class="bar"><button data-home>Zurück</button><h1>Einstellungen</h1></div>
   <div>
+    <section class="set sync"><h2>Geräte abgleichen</h2><p>Mit derselben Adresse und demselben Kennwort wie im Bibelplan ist dein Fortschritt auf jedem Gerät gleich.</p>
+      <label class="sr" for="sync-url">Adresse des Dienstes</label><input id="sync-url" type="url" placeholder="Adresse des Dienstes">
+      <label class="sr" for="sync-token">Kennwort</label><input id="sync-token" type="password" placeholder="Kennwort" autocomplete="off">
+      <div class="btns"><button class="p" id="sync-btn">Verbinden</button><button id="sync-off" hidden>Trennen</button></div>
+      <p class="small" id="sync-msg" role="status" style="margin-top:.7rem"></p></section>
     <section class="set"><h2>Kapitel pro Tag</h2><p>So viele Kapitel kommen jeden Tag aus jeder Lesestelle.</p><div id="set-cnt"></div></section>
     <section class="set"><h2>Lesestellen</h2><p>Hier liest du als Nächstes weiter.</p><div id="set-pos"></div></section>
     <section class="set"><h2>Vor dieser App gelesen</h2><p>Diese Durchgänge zählen im Rückblick mit.</p><div id="set-start"></div></section>
@@ -200,7 +208,7 @@ details.more summary::-webkit-details-marker{display:none}
 <script>
 (function(){
 "use strict";
-var KEY="bibel.v2";
+var KEY="bibel.v3", DAY=864e5;
 
 /* Kapitelzahlen nach der Elberfelder Übersetzung (Joel 4, Maleachi 3) */
 var BOOKS=[["1. Mose",50,"1-mose"],["2. Mose",40,"2-mose"],["3. Mose",27,"3-mose"],["4. Mose",36,"4-mose"],["5. Mose",34,"5-mose"],
@@ -237,14 +245,14 @@ TRACKS.forEach(function(t){
 var GROUPS={at:TRACKS.filter(function(t){return t.g==="at";}),nt:TRACKS.filter(function(t){return t.g==="nt";})};
 
 function fresh(){
-  var d={app:"bibel",v:2,cnt:{},pos:{},day:null,read:0,start:{at:1,nt:3},study:{next:{b:bi("Johannes"),c:1},items:[]}};
-  TRACKS.forEach(function(t){ d.cnt[t.id]=t.cnt; d.pos[t.id]={next:0,ahead:{}}; });
+  var d={app:"bibel",v:3,set:{cnt:{},start:{at:1,nt:3},t:0},pos:{},day:null,study:{next:{b:bi("3. Mose"),c:12},nt:0,items:[],del:{}}};
+  TRACKS.forEach(function(t){ d.set.cnt[t.id]=t.cnt; d.pos[t.id]={next:0,m:{},r:0}; });
   return d;
 }
 var db=fresh(), works=true;
 function valid(p){
-  return p && p.app==="bibel" && p.v===2 && p.pos && p.cnt && p.start && p.study && Array.isArray(p.study.items) && p.study.next &&
-    TRACKS.every(function(t){ return p.pos[t.id] && p.pos[t.id].next>=0 && p.pos[t.id].ahead && p.cnt[t.id]>=0; });
+  return !!(p && p.app==="bibel" && p.v===3 && p.pos && p.set && p.set.cnt && p.set.start && p.study && Array.isArray(p.study.items) && p.study.next && p.study.del &&
+    TRACKS.every(function(t){ return p.pos[t.id] && p.pos[t.id].next>=0 && p.pos[t.id].m && p.set.cnt[t.id]>=0; }));
 }
 function load(){
   try{ var r=localStorage.getItem(KEY); if(r){ var p=JSON.parse(r); if(valid(p)) db=p; } localStorage.setItem(KEY+".t","1"); localStorage.removeItem(KEY+".t"); }
@@ -262,18 +270,32 @@ function fmt(k,o){ return toDate(k).toLocaleDateString("de-DE",o||{day:"numeric"
 function tr(id){ return TRACKS.filter(function(t){return t.id===id;})[0]; }
 function place(t,abs){ return t.u[abs%t.n]; }
 function label(p){ return BOOKS[p.b][0]+" "+p.c+(p.v?","+p.v:""); }
-function isRead(id,abs){ var p=db.pos[id]; return abs<p.next || !!p.ahead[abs]; }
-function setRead(id,abs,on){
-  var p=db.pos[id];
-  if(isRead(id,abs)===on) return;
-  if(on){ p.ahead[abs]=1; while(p.ahead[p.next]){ delete p.ahead[p.next]; p.next++; } db.read++; }
-  else{
-    if(abs<p.next){ for(var a=abs+1;a<p.next;a++) p.ahead[a]=1; p.next=abs; } else delete p.ahead[abs];
-    db.read=Math.max(0,db.read-1);
-  }
+function isRead(id,abs){ var p=db.pos[id], v=p.m[abs]; return v!==undefined ? v>0 : abs<p.next; }
+/* erstes ungelesenes Kapitel der Lesestelle */
+function first(id){
+  var p=db.pos[id], a=p.next;
+  Object.keys(p.m).forEach(function(k){ k=+k; if(p.m[k]<0 && k<a) a=k; });
+  while(isRead(id,a)) a++;
+  return a;
 }
-function readUnits(t){ var p=db.pos[t.id]; return p.next+Object.keys(p.ahead).length; }
-function rounds(t){ return Math.floor(db.pos[t.id].next/t.n); }
+/* Haken älter als 30 Tage in den Zähler übernehmen, damit die Daten klein bleiben */
+function compact(id){
+  var p=db.pos[id], old=Date.now()-30*DAY;
+  Object.keys(p.m).forEach(function(k){ if(p.m[k]>0 && p.m[k]<old && +k<p.next) delete p.m[k]; });
+  while(p.m[p.next]>0 && p.m[p.next]<old){ delete p.m[p.next]; p.next++; }
+}
+function setRead(id,abs,on){
+  if(isRead(id,abs)===on) return;
+  db.pos[id].m[abs]=on?Date.now():-Date.now(); compact(id); changed();
+}
+function readToday(id,abs){ var v=db.pos[id].m[abs]; return v>0 && v>=toDate(today()).getTime(); }
+function readUnits(t){
+  var p=db.pos[t.id], n=p.next;
+  Object.keys(p.m).forEach(function(k){ var v=p.m[k]; if(v>0 && +k>=p.next) n++; if(v<0 && +k<p.next) n--; });
+  return n;
+}
+function rounds(t){ return Math.floor(first(t.id)/t.n); }
+function totalRead(){ return TRACKS.reduce(function(s,t){ return s+readUnits(t); },0); }
 
 /* ---- Rückblick ---- */
 function group(g){
@@ -281,15 +303,15 @@ function group(g){
   ts.forEach(function(t){
     var left=t.n*(r+1)-readUnits(t);
     got+=Math.min(t.n,Math.max(0,t.n-left)); all+=t.n;
-    if(db.cnt[t.id]>0) days=Math.max(days,Math.ceil(Math.max(0,left)/db.cnt[t.id])); else days=Infinity;
+    if(db.set.cnt[t.id]>0) days=Math.max(days,Math.ceil(Math.max(0,left)/db.set.cnt[t.id])); else days=Infinity;
   });
-  return {done:db.start[g]+r, pct:Math.floor(got/all*100), days:days};
+  return {done:db.set.start[g]+r, pct:Math.floor(got/all*100), days:days};
 }
 
 /* ---- Tagesportion ---- */
 function fill(id){
-  var l=db.day.items[id], a=db.pos[id].next;
-  while(l.length<db.cnt[id]){ if(!isRead(id,a) && l.indexOf(a)<0) l.push(a); a++; }
+  var l=db.day.items[id], a=first(id);
+  while(l.length<db.set.cnt[id]){ if(!isRead(id,a) && l.indexOf(a)<0) l.push(a); a++; }
   l.sort(function(x,y){return x-y;});
 }
 function ensureDay(){
@@ -299,12 +321,18 @@ function ensureDay(){
   TRACKS.forEach(function(t){ db.day.items[t.id]=[]; fill(t.id); });
   save();
 }
+/* nach dem Abgleich: was ein anderes Gerät vor heute gelesen hat, fällt raus */
+function refreshDay(){
+  ensureDay();
+  TRACKS.forEach(function(t){ db.day.items[t.id]=db.day.items[t.id].filter(function(a){ return !isRead(t.id,a) || readToday(t.id,a); }); fill(t.id); });
+}
 
 /* ---- Studium ---- */
 function after(p){ if(p.c<BOOKS[p.b][1]) return {b:p.b,c:p.c+1}; return {b:(p.b+1)%BOOKS.length,c:1}; }
 function studyToday(){ var k=today(); return db.study.items.filter(function(x){return !x.done || x.done===k;}); }
 function lastSrc(b){ var l=db.study.items, x=l[l.length-1]; return x && x.b===b ? x.src : ""; }
-function newItem(p){ var it={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),b:p.b,c:p.c,src:lastSrc(p.b),note:"",done:"",on:today()}; db.study.items.push(it); return it; }
+function newItem(p){ var it={id:Date.now().toString(36)+Math.random().toString(36).slice(2,6),b:p.b,c:p.c,src:lastSrc(p.b),note:"",done:"",on:today(),u:Date.now()}; db.study.items.push(it); changed(); return it; }
+function touch(it){ it.u=Date.now(); changed(); }
 function nextStudy(){ var l=studyToday(); return l.length ? after(l[l.length-1]) : db.study.next; }
 
 /* ---- Hilfen ---- */
@@ -369,7 +397,7 @@ function renderRead(){
   d.appendChild(el("summary",null,"Heute noch weiterlesen"));
   var c=el("div","chips");
   TRACKS.forEach(function(t){
-    var l=db.day.items[t.id], a=db.pos[t.id].next; while(isRead(t.id,a)||l.indexOf(a)>=0) a++;
+    var l=db.day.items[t.id], a=first(t.id); while(isRead(t.id,a)||l.indexOf(a)>=0) a++;
     var b=el("button",null,"+ "+label(place(t,a)));
     b.onclick=function(){ l.push(a); l.sort(function(x,y){return x-y;}); save(); renderRead(); };
     c.appendChild(b);
@@ -380,7 +408,7 @@ function renderRead(){
 /* ---- Studieren ---- */
 var single=null, timer=null;
 function flush(){ if(timer){ clearTimeout(timer); timer=null; } save(); }
-function later(){ clearTimeout(timer); timer=setTimeout(function(){ timer=null; save(); $("saved").classList.add("on"); setTimeout(function(){ $("saved").classList.remove("on"); },1300); },400); }
+function later(){ clearTimeout(timer); timer=setTimeout(function(){ timer=null; save(); changed(); $("saved").classList.add("on"); setTimeout(function(){ $("saved").classList.remove("on"); },1300); },400); }
 function grow(t){ t.style.height="auto"; t.style.height=(t.scrollHeight+2)+"px"; }
 function growAll(){ Array.prototype.forEach.call(document.querySelectorAll("#s-list textarea"),grow); }
 var ALL=BOOKS.map(function(_,i){return i;});
@@ -400,26 +428,26 @@ function renderStudy(){
 function card(it,len){
   var s=el("section","sheet"), ls=el("div","links");
   function setLinks(){ ls.innerHTML=""; ls.appendChild(link("Kapitel lesen",bibleUrl(it))); ls.appendChild(link("Kommentare zu "+BOOKS[it.b][0],commentUrl(it))); }
-  s.appendChild(it.done?el("h2","done-t",label(it)):picker(it,ALL,function(p){ it.b=p.b; it.c=p.c; save(); setLinks(); setNext(); }));
+  s.appendChild(it.done?el("h2","done-t",label(it)):picker(it,ALL,function(p){ it.b=p.b; it.c=p.c; touch(it); save(); setLinks(); setNext(); }));
   s.appendChild(ls); setLinks();
   var f1=el("div","f"), l1=el("label",null,"Was habe ich besonders gelernt?"), ta=el("textarea");
-  ta.id="n-"+it.id; l1.htmlFor=ta.id; ta.value=it.note; ta.oninput=function(){ it.note=ta.value; grow(ta); later(); };
+  ta.id="n-"+it.id; l1.htmlFor=ta.id; ta.value=it.note; ta.oninput=function(){ it.note=ta.value; it.u=Date.now(); grow(ta); later(); };
   f1.appendChild(l1); f1.appendChild(ta); s.appendChild(f1);
   var f2=el("div","f"), l2=el("label",null,"Kommentar, den ich benutzt habe"), inp=el("input");
-  inp.id="k-"+it.id; l2.htmlFor=inp.id; inp.type="text"; inp.value=it.src; inp.placeholder="Zum Beispiel Autor oder Buchtitel"; inp.oninput=function(){ it.src=inp.value; later(); };
+  inp.id="k-"+it.id; l2.htmlFor=inp.id; inp.type="text"; inp.value=it.src; inp.placeholder="Zum Beispiel Autor oder Buchtitel"; inp.oninput=function(){ it.src=inp.value; it.u=Date.now(); later(); };
   f2.appendChild(l2); f2.appendChild(inp); s.appendChild(f2);
   var act=el("div","act"), m=el("button","mark",it.done?"Studiert":"Als studiert abhaken");
   m.setAttribute("aria-pressed",it.done?"true":"false");
   m.onclick=function(){
     if(it.done){ it.done=""; db.study.next={b:it.b,c:it.c}; } else { it.done=today(); db.study.next=after(it); }
-    save(); renderStudy(); growAll();
+    db.study.nt=Date.now(); touch(it); save(); renderStudy(); growAll();
   };
   act.appendChild(m);
   if(single || len>1){
     var x=el("button","quiet","Entfernen");
     x.onclick=function(){
       if((it.note.trim()||it.done) && !confirm(label(it)+" mit Notiz löschen?")) return;
-      db.study.items=db.study.items.filter(function(y){return y!==it;}); save();
+      db.study.items.splice(db.study.items.indexOf(it),1); db.study.del[it.id]=Date.now(); changed(); save();
       if(single){ single=null; openNotes(); } else { renderStudy(); growAll(); }
     };
     act.appendChild(x);
@@ -461,13 +489,13 @@ function renderProg(){
   });
   box.appendChild(el("h2","sec","Lesestellen"));
   TRACKS.forEach(function(t){
-    var p=db.pos[t.id], i=p.next%t.n, w=el("div","prog"), r=el("div","r"), k=rounds(t);
+    var w=el("div","prog"), r=el("div","r"), k=rounds(t), i=Math.min(t.n,Math.max(0,readUnits(t)-k*t.n));
     r.appendChild(el("b",null,t.name)); r.appendChild(el("span",null,Math.floor(i/t.n*100)+" %")); w.appendChild(r);
-    w.appendChild(el("small",null,"Jetzt bei "+label(place(t,p.next))+". "+(k?k+"-mal durch.":"Noch nicht durch.")));
+    w.appendChild(el("small",null,"Jetzt bei "+label(place(t,first(t.id)))+". "+(k?k+"-mal durch.":"Noch nicht durch.")));
     box.appendChild(w);
   });
   var st=db.study.items.filter(function(x){return x.done;}).length;
-  box.appendChild(el("p","total",db.read+" Kapitel gelesen, "+st+" Kapitel studiert. Die Psalmen stehen nicht im Plan, die betest du täglich. Davon vor dieser App: AT "+db.start.at+"×, NT "+db.start.nt+"×, änderbar unter Einstellungen."));
+  box.appendChild(el("p","total",totalRead()+" Kapitel gelesen, "+st+" Kapitel studiert. Die Psalmen stehen nicht im Plan, die betest du täglich. Davon vor dieser App: AT "+db.set.start.at+"×, NT "+db.set.start.nt+"×, änderbar unter Einstellungen."));
 }
 
 /* ---- Einstellungen ---- */
@@ -477,9 +505,9 @@ function renderSet(){
     var r=el("label","row2"), s=el("span",null,t.name), sel=el("select");
     sel.setAttribute("aria-label",t.name+": Kapitel pro Tag");
     for(var i=0;i<=4;i++){ var o=el("option",null,String(i)); o.value=i; sel.appendChild(o); }
-    sel.value=db.cnt[t.id];
+    sel.value=db.set.cnt[t.id];
     sel.onchange=function(){
-      ensureDay(); db.cnt[t.id]=+sel.value;
+      ensureDay(); db.set.cnt[t.id]=+sel.value; db.set.t=Date.now(); changed();
       var l=db.day.items[t.id].filter(function(x){return isRead(t.id,x);}); db.day.items[t.id]=l; fill(t.id); save();
     };
     r.appendChild(s); r.appendChild(sel); a.appendChild(r);
@@ -487,20 +515,20 @@ function renderSet(){
   var b=$("set-pos"); b.innerHTML="";
   TRACKS.forEach(function(t){
     var w=el("div","pos"); w.appendChild(el("span",null,t.name));
-    w.appendChild(picker(place(t,db.pos[t.id].next),t.b,function(p){
-      var q=db.pos[t.id], i=0; ensureDay();
+    w.appendChild(picker(place(t,first(t.id)),t.b,function(p){
+      var q=db.pos[t.id], i=0, k=rounds(t); ensureDay();
       while(t.u[i].b!==p.b || t.u[i].c!==p.c) i++;
-      q.next=rounds(t)*t.n+i; q.ahead={};
-      db.day.items[t.id]=[]; fill(t.id); save();
+      q.next=k*t.n+i; q.m={}; q.r=Date.now();
+      db.day.items[t.id]=[]; fill(t.id); changed(); save();
     }));
     b.appendChild(w);
   });
   var c=$("set-start"); c.innerHTML="";
   [["at","Altes Testament"],["nt","Neues Testament"]].forEach(function(x){
     var r=el("label","row2"), s=el("span",null,x[1]), inp=el("input");
-    inp.type="number"; inp.min="0"; inp.step="1"; inp.inputMode="numeric"; inp.value=db.start[x[0]];
+    inp.type="number"; inp.min="0"; inp.step="1"; inp.inputMode="numeric"; inp.value=db.set.start[x[0]];
     inp.setAttribute("aria-label",x[1]+": vor dieser App durchgelesen");
-    inp.onchange=function(){ var v=Math.max(0,Math.floor(+inp.value||0)); inp.value=v; db.start[x[0]]=v; save(); };
+    inp.onchange=function(){ var v=Math.max(0,Math.floor(+inp.value||0)); inp.value=v; db.set.start[x[0]]=v; db.set.t=Date.now(); changed(); save(); };
     s.appendChild(el("small",null,"so oft durchgelesen")); r.appendChild(s); r.appendChild(inp); c.appendChild(r);
   });
 }
@@ -515,27 +543,143 @@ $("x-file").onchange=function(){
   r.onload=function(){
     var p=null; try{ p=JSON.parse(r.result); }catch(e){}
     if(!valid(p)) alert("Das ist keine Sicherung aus dieser Bibel-App.");
-    else if(confirm("Die Sicherung ersetzt alles, was gerade auf diesem Gerät gespeichert ist. Fortfahren?")){ db=p; save(); renderSet(); alert("Geladen."); }
+    else if(confirm("Die Sicherung ersetzt alles, was gerade auf diesem Gerät gespeichert ist. Fortfahren?")){
+      var n=Date.now(); db=p; db.day=null; db.set.t=n; db.study.nt=n;
+      TRACKS.forEach(function(t){ db.pos[t.id].r=n; });
+      db.study.items.forEach(function(it){ it.u=n; });
+      save(); changed(); renderSet(); alert("Geladen.");
+    }
     me.value="";
   };
   r.readAsText(f);
 };
-$("x-del").onclick=function(){ if(confirm("Alle Lesestellen, Notizen und den Rückblick löschen? Das lässt sich nicht rückgängig machen.")){ db=fresh(); save(); home(); } };
+$("x-del").onclick=function(){
+  if(!confirm("Alle Lesestellen, Notizen und den Rückblick löschen? Das lässt sich nicht rückgängig machen.")) return;
+  var n=Date.now(), del=db.study.del;
+  db.study.items.forEach(function(it){ del[it.id]=n; });
+  db=fresh(); db.study.del=del; db.set.t=n; db.study.nt=n;
+  TRACKS.forEach(function(t){ db.pos[t.id].r=n; });
+  save(); changed(); home();
+};
+
+/* ---- Geräte-Abgleich über denselben Dienst wie der Bibelplan ---- */
+var SYNC_KEY="bibel.sync", SYNC_APP="bibel", SYNC_URL="https://gebet-sync.noelatesgmx-de.workers.dev/";
+var sync=loadSync(), syncMsg="", syncBusy=false, again=false, pushTimer=null, lastPush=0;
+function loadSync(){
+  try{
+    var o=JSON.parse(localStorage.getItem(SYNC_KEY)||"null");
+    if(o) return {url:o.url||SYNC_URL,token:o.token||"",on:!!o.on};
+    /* Kennwort aus dem alten Bibelplan übernehmen, wenn er auf derselben Seite liegt */
+    var old=JSON.parse(localStorage.getItem("bibelplan.sync")||"null");
+    if(old && old.token) return {url:old.url||SYNC_URL,token:old.token,on:false};
+  }catch(e){}
+  return {url:SYNC_URL,token:"",on:false};
+}
+function saveSync(){ try{ localStorage.setItem(SYNC_KEY,JSON.stringify(sync)); }catch(e){} }
+function endpoint(){ return String(sync.url||"").replace(/\/+$/,"")+"/?app="+SYNC_APP; }
+function clock(){ var d=new Date(); return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0"); }
+function payload(){ var c=JSON.parse(JSON.stringify(db)); c.day=null; return JSON.stringify(c); }
+
+/* Zusammenführen: pro Kapitel und Eintrag gewinnt die neuere Änderung */
+function mergePos(a,b){
+  var base=a, other=b;
+  if((b.r||0)>(a.r||0)){ base=b; other=a; }
+  var out={next:base.next,m:{},r:base.r||0};
+  Object.keys(base.m).forEach(function(k){ out.m[k]=base.m[k]; });
+  if((other.r||0)===(base.r||0)) out.next=Math.max(a.next,b.next);
+  Object.keys(other.m).forEach(function(k){
+    var v=other.m[k], cur=out.m[k];
+    if(Math.abs(v)<=out.r) return;
+    if(cur===undefined || Math.abs(v)>Math.abs(cur)) out.m[k]=v;
+  });
+  return out;
+}
+function mergeRemote(rem){
+  if(!valid(rem)) return false;
+  var before=payload();
+  TRACKS.forEach(function(t){ db.pos[t.id]=mergePos(db.pos[t.id],rem.pos[t.id]); compact(t.id); });
+  if((rem.set.t||0)>(db.set.t||0)) db.set=rem.set;
+  if((rem.study.nt||0)>(db.study.nt||0)){ db.study.next=rem.study.next; db.study.nt=rem.study.nt; }
+  var del=db.study.del;
+  Object.keys(rem.study.del).forEach(function(id){ if(!(del[id]>=rem.study.del[id])) del[id]=rem.study.del[id]; });
+  var mine={}; db.study.items.forEach(function(it){ mine[it.id]=it; });
+  rem.study.items.forEach(function(it){
+    var m=mine[it.id];
+    if(!m){ db.study.items.push(it); mine[it.id]=it; }
+    else if((it.u||0)>(m.u||0)) Object.keys(it).forEach(function(k){ m[k]=it[k]; });
+  });
+  for(var i=db.study.items.length-1;i>=0;i--){ var it=db.study.items[i]; if(del[it.id]>=(it.u||0)) db.study.items.splice(i,1); }
+  return payload()!==before;
+}
+function syncNow(quiet){
+  if(!sync.on || !sync.url || !sync.token) return;
+  if(syncBusy){ again=true; return; }
+  if(typeof fetch!=="function"){ syncMsg="Dieser Browser kann nicht abgleichen."; refreshSync(); return; }
+  syncBusy=true; again=false; lastPush=Date.now();
+  if(!quiet){ syncMsg="Abgleich läuft …"; refreshSync(); }
+  var url=endpoint();
+  fetch(url,{headers:{"X-Token":sync.token},cache:"no-store"})
+    .then(function(r){
+      if(r.status===401) throw new Error("Kennwort stimmt nicht.");
+      if(!r.ok) throw new Error("Fehler "+r.status);
+      return r.json();
+    })
+    .then(function(res){
+      if(mergeRemote(res && res.data)){
+        refreshDay(); save();
+        if(view==="home") renderHome(); else if(view==="prog") renderProg(); else if(view==="notes") renderNotes();
+      }
+      return fetch(url,{method:"POST",headers:{"X-Token":sync.token,"Content-Type":"application/json"},body:payload()});
+    })
+    .then(function(r){
+      if(!r.ok) throw new Error("Speichern fehlgeschlagen ("+r.status+")");
+      syncBusy=false; syncMsg="Abgeglichen um "+clock()+"."; refreshSync();
+      if(again) syncNow(true);
+    })
+    .catch(function(e){
+      syncBusy=false;
+      syncMsg=navigator.onLine===false ? "Offline. Der Abgleich folgt, sobald du wieder online bist." : "Abgleich fehlgeschlagen: "+((e&&e.message)||"unbekannter Fehler");
+      refreshSync();
+    });
+}
+function changed(){
+  if(!sync.on || !sync.token) return;
+  if(Date.now()-lastPush>120000){ syncNow(true); return; }
+  clearTimeout(pushTimer); pushTimer=setTimeout(function(){ pushTimer=null; syncNow(true); },8000);
+}
+function pushNow(){
+  if(!sync.on || !sync.token || typeof fetch!=="function" || !pushTimer) return;
+  clearTimeout(pushTimer); pushTimer=null;
+  try{ fetch(endpoint(),{method:"POST",headers:{"X-Token":sync.token,"Content-Type":"application/json"},body:payload(),keepalive:true}); }catch(e){}
+}
+function refreshSync(){
+  var m=$("sync-msg"); if(!m) return;
+  m.textContent=syncMsg || (sync.on?"Verbunden.":"Nicht verbunden. Der Fortschritt bleibt nur auf diesem Gerät.");
+  $("sync-btn").textContent=sync.on?"Jetzt abgleichen":"Verbinden";
+  $("sync-off").hidden=!sync.on;
+}
+$("sync-btn").onclick=function(){
+  sync.url=$("sync-url").value.trim(); sync.token=$("sync-token").value;
+  if(!sync.url || !sync.token){ syncMsg="Bitte Adresse und Kennwort eintragen."; refreshSync(); return; }
+  sync.on=true; saveSync(); syncNow(false);
+};
+$("sync-off").onclick=function(){ sync.on=false; saveSync(); syncMsg="Getrennt. Der Fortschritt auf diesem Gerät bleibt erhalten."; refreshSync(); };
 
 /* ---- Start ---- */
 $("b-study").onclick=function(){ openStudy(); };
 $("b-notes").onclick=function(){ $("n-q").value=""; openNotes(); };
 $("b-prog").onclick=function(){ renderProg(); show("prog"); };
-$("b-set").onclick=function(){ renderSet(); show("set"); };
+$("b-set").onclick=function(){ renderSet(); $("sync-url").value=sync.url||""; $("sync-token").value=sync.token||""; syncMsg=""; refreshSync(); show("set"); };
 $("s-back").onclick=function(){ if(single){ single=null; openNotes(); } else home(); };
 $("s-add").onclick=function(){ newItem(nextStudy()); save(); renderStudy(); growAll(); $("s-list").lastChild.scrollIntoView({block:"start"}); };
 $("n-q").oninput=renderNotes;
 Array.prototype.forEach.call(document.querySelectorAll("[data-home]"),function(b){ b.onclick=home; });
 function tick(){ if(view==="home" && (!db.day || db.day.date!==today())) renderHome(); }
-document.addEventListener("visibilitychange",function(){ if(document.hidden) flush(); else tick(); });
-window.addEventListener("pagehide",flush);
+document.addEventListener("visibilitychange",function(){ if(document.hidden){ flush(); pushNow(); } else { tick(); syncNow(true); } });
+window.addEventListener("pagehide",function(){ flush(); pushNow(); });
+window.addEventListener("online",function(){ syncNow(true); });
 setInterval(tick,60000);
-load(); renderHome();
+load(); renderHome(); syncNow(true);
 if(navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(function(){});
 if("serviceWorker" in navigator && location.protocol.indexOf("http")===0) navigator.serviceWorker.register("./sw.js").catch(function(){});
 })();
